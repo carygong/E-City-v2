@@ -1,0 +1,11 @@
+{
+  "name": "E-City v2",
+  "description": "App designed to help people wake up and stay focused.",
+  "requestFramePermissions": [
+    "camera",
+    "geolocation"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
