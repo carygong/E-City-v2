@@ -37,6 +37,12 @@ interface ExerciseAlarmPanelProps {
   onModeChange: (mode: ExercisePanelMode) => void;
   alarmTime: string;
   onAlarmTimeChange: (time: string) => void;
+  weekendAlarmEnabled: boolean;
+  onWeekendAlarmEnabledChange: (enabled: boolean) => void;
+  weekendWakeTime: string;
+  onWeekendWakeTimeChange: (time: string) => void;
+  isWeekend: boolean;
+  dayLabel: string;
   exerciseType: ExerciseType;
   onExerciseTypeChange: (type: ExerciseType) => void;
   targetUnit: TargetUnit;
@@ -376,6 +382,12 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
   onModeChange,
   alarmTime,
   onAlarmTimeChange,
+  weekendAlarmEnabled,
+  onWeekendAlarmEnabledChange,
+  weekendWakeTime,
+  onWeekendWakeTimeChange,
+  isWeekend,
+  dayLabel,
   exerciseType,
   onExerciseTypeChange,
   targetUnit,
@@ -403,12 +415,13 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
   coins,
 }) => {
   const isFreeMode = mode === 'free';
+  const weekendAlarmOffToday = isWeekend && !weekendAlarmEnabled;
   const activeExerciseType = isFreeMode ? freeExerciseType : exerciseType;
   const activeTargetUnit = isFreeMode ? freeTargetUnit : targetUnit;
   const activeTarget = isFreeMode ? freeTargetAmount : targetReps;
   const activeCompleted = isFreeMode ? freeCompletedAmount : completedReps;
   const freeSetComplete = freeCompletedAmount >= freeTargetAmount;
-  const activeLocked = isFreeMode ? freeSetComplete : morningUnlocked;
+  const activeLocked = isFreeMode ? freeSetComplete : morningUnlocked || weekendAlarmOffToday;
   const onActiveRepVerified = isFreeMode ? onFreeRepVerified : onRepVerified;
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -807,15 +820,23 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
           >
             <BellRing className="w-3.5 h-3.5 text-blue-600" />
             <span>Morning Wake-Up Alarm</span>
-            {alarmRinging && !morningUnlocked && (
-              <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-red-600 text-white">
-                RINGING
+            {weekendAlarmOffToday ? (
+              <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-slate-200 text-slate-800">
+                WEEKEND OFF
               </span>
-            )}
-            {morningUnlocked && (
-              <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-emerald-600 text-white">
-                CLEARED
-              </span>
+            ) : (
+              <>
+                {alarmRinging && !morningUnlocked && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-red-600 text-white">
+                    RINGING
+                  </span>
+                )}
+                {morningUnlocked && (
+                  <span className="px-1.5 py-0.5 text-[10px] font-mono font-bold bg-emerald-600 text-white">
+                    CLEARED
+                  </span>
+                )}
+              </>
             )}
           </button>
 
@@ -914,12 +935,19 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
             <>
               <div className="flex items-start justify-between gap-4">
                 <div>
-                  <p className="text-xs font-medium text-blue-700">Morning Wake-Up Gate</p>
+                  <p className="text-xs font-medium text-blue-700">
+                    Morning Wake-Up Gate · {dayLabel}
+                  </p>
                   <h2 id="alarm-heading" className="text-xl font-bold text-slate-900 mt-0.5">
                     Mandatory Exercise Alarm
                   </h2>
                 </div>
-                {alarmRinging && !morningUnlocked ? (
+                {weekendAlarmOffToday ? (
+                  <span className="text-xs font-semibold text-slate-600 flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                    <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                    <span>No Weekend Alarm</span>
+                  </span>
+                ) : alarmRinging && !morningUnlocked ? (
                   <span className="text-xs font-semibold text-red-700 flex items-center gap-1.5 whitespace-nowrap shrink-0">
                     <Volume2 className="w-4 h-4" />
                     <span>Alarm Ringing</span>
@@ -933,10 +961,12 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
               </div>
 
               <p className="text-sm text-slate-600 leading-relaxed">
-                Your alarm remains locked until the AI camera tracks your limbs and verifies your wake-up goal, getting you out of bed and ready for the day.
+                {weekendAlarmOffToday
+                  ? 'Weekend alarms are turned off for Saturdays and Sundays. No morning siren will ring today—switch to Free Workout anytime if you want to earn Dawn Coins.'
+                  : 'Your alarm remains locked until the AI camera tracks your limbs and verifies your wake-up goal, getting you out of bed and ready for the day.'}
               </p>
 
-              {morningUnlocked && (
+              {morningUnlocked && !weekendAlarmOffToday && (
                 <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
                   <div className="text-xs text-emerald-900">
                     <p className="font-bold">Morning gate cleared (+40 Dawn Coins)!</p>
@@ -953,22 +983,71 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
                 </div>
               )}
 
-              {/* Alarm Time & Trigger */}
-              <div className="grid grid-cols-2 gap-4 pt-2 border-t border-slate-100">
-                <div>
-                  <label htmlFor="wake-alarm-time" className="block text-xs font-medium text-slate-600 mb-1.5">
-                    Wake-Up Time
-                  </label>
-                  <input
-                    id="wake-alarm-time"
-                    type="time"
-                    value={alarmTime}
-                    onChange={(e) => onAlarmTimeChange(e.target.value)}
-                    className="w-full h-11 px-3 rounded-lg border border-slate-300 text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
-                  />
+              {/* Weekday & Weekend Wake-Up Schedule */}
+              <div className="space-y-4 pt-3 border-t border-slate-100">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label htmlFor="wake-alarm-time" className="block text-xs font-medium text-slate-600 mb-1.5">
+                      Weekday Wake-Up {!isWeekend ? '(Active Today)' : '(Mon–Fri)'}
+                    </label>
+                    <input
+                      id="wake-alarm-time"
+                      type="time"
+                      value={alarmTime}
+                      onChange={(e) => onAlarmTimeChange(e.target.value)}
+                      className={`w-full h-11 px-3 rounded-lg border text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                        !isWeekend ? 'border-blue-400 bg-blue-50/40' : 'border-slate-300'
+                      }`}
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="weekend-alarm-time" className="block text-xs font-medium text-slate-600 mb-1.5">
+                      Weekend Wake-Up {isWeekend ? '(Active Today)' : '(Sat–Sun)'}
+                    </label>
+                    {weekendAlarmEnabled ? (
+                      <input
+                        id="weekend-alarm-time"
+                        type="time"
+                        value={weekendWakeTime}
+                        onChange={(e) => onWeekendWakeTimeChange(e.target.value)}
+                        className={`w-full h-11 px-3 rounded-lg border text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600 ${
+                          isWeekend ? 'border-blue-400 bg-blue-50/40' : 'border-slate-300'
+                        }`}
+                      />
+                    ) : (
+                      <div className="w-full h-11 px-3 rounded-lg border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-600 flex items-center">
+                        Off on Weekends
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="flex items-end">
-                  {!alarmRinging && !morningUnlocked ? (
+
+                {/* No Alarms During the Weekend Toggle */}
+                <label className="p-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-3 cursor-pointer">
+                  <div>
+                    <span className="block text-xs font-semibold text-slate-900">
+                      No alarms during the weekend
+                    </span>
+                    <span className="block text-[11px] text-slate-500">
+                      Disable morning wake-up alarm &amp; siren on Saturday and Sunday
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={!weekendAlarmEnabled}
+                    onChange={(e) => onWeekendAlarmEnabledChange(!e.target.checked)}
+                    className="w-4 h-4 accent-blue-600 shrink-0"
+                  />
+                </label>
+
+                <div>
+                  {weekendAlarmOffToday ? (
+                    <div className="w-full h-11 px-4 rounded-lg border border-slate-200 bg-slate-50 text-slate-600 text-xs font-semibold flex items-center justify-center gap-2">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                      <span>Weekend Alarm Disabled Today</span>
+                    </div>
+                  ) : !alarmRinging && !morningUnlocked ? (
                     <button
                       type="button"
                       onClick={onTriggerAlarm}
@@ -1175,9 +1254,11 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
                     ? freeSetComplete
                       ? `Set complete! +${freeSessionCoinsEarned} Dawn Coins added to wallet`
                       : `${Math.max(0, activeTarget - activeCompleted)} ${unitLabel} left (+${FREE_WORKOUT_SET_BONUS} bonus on finish)`
-                    : morningUnlocked
-                      ? 'Target reached — alarm silenced'
-                      : `${Math.max(0, activeTarget - activeCompleted)} ${unitLabel} remaining`}
+                    : weekendAlarmOffToday
+                      ? 'Weekend alarms disabled — no mandatory exercise gate today'
+                      : morningUnlocked
+                        ? 'Target reached — alarm silenced'
+                        : `${Math.max(0, activeTarget - activeCompleted)} ${unitLabel} remaining`}
                 </span>
               </div>
             </div>
@@ -1262,18 +1343,22 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
                       ? freeSetComplete
                         ? `Workout Set Complete! +${freeSessionCoinsEarned} Dawn Coins`
                         : `Start Camera to Earn Dawn Coins (${meta.label})`
-                      : morningUnlocked
-                        ? 'Wake-Up Exercise Verified'
-                        : 'Enable Camera to Verify Morning Exercise'}
+                      : weekendAlarmOffToday
+                        ? 'No Alarm During the Weekend'
+                        : morningUnlocked
+                          ? 'Wake-Up Exercise Verified'
+                          : 'Enable Camera to Verify Morning Exercise'}
                   </p>
                   <p className="text-xs text-slate-400">
                     {isFreeMode
                       ? freeSetComplete
                         ? 'Your coins are saved in your wallet. Start another set anytime to keep earning!'
                         : `Every verified ${activeTargetUnit === 'seconds' ? 'second' : 'rep'} earns +${freeCoinRate} Dawn Coins, plus +${FREE_WORKOUT_SET_BONUS} bonus on completion.`
-                      : morningUnlocked
-                        ? 'You completed your mandatory morning set and earned +40 Dawn Coins.'
-                        : 'Your camera feed tracks your limb skeleton in real time and inspects posture with Gemini Vision.'}
+                      : weekendAlarmOffToday
+                        ? 'Weekend alarms are disabled. You can still start a Free Workout anytime to earn Dawn Coins.'
+                        : morningUnlocked
+                          ? 'You completed your mandatory morning set and earned +40 Dawn Coins.'
+                          : 'Your camera feed tracks your limb skeleton in real time and inspects posture with Gemini Vision.'}
                   </p>
                 </div>
 
@@ -1315,7 +1400,7 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
                       className="min-h-[44px] px-5 py-2.5 rounded-lg bg-amber-500 text-slate-950 text-sm font-bold hover:bg-amber-400 transition-colors flex items-center gap-2"
                     >
                       <Dumbbell className="w-4 h-4" />
-                      <span>Keep Exercising for Coins</span>
+                      <span>{weekendAlarmOffToday ? 'Open Free Workout for Coins' : 'Keep Exercising for Coins'}</span>
                     </button>
                   </div>
                 )}
@@ -1479,9 +1564,11 @@ export const ExerciseAlarmPanel: React.FC<ExerciseAlarmPanelProps> = ({
                       ? freeSetComplete
                         ? `Set completed (+${freeSessionCoinsEarned} Dawn Coins). Click "Start Another Set" to keep earning.`
                         : 'Start your camera or upload an exercise frame to earn Dawn Coins anytime.'
-                      : morningUnlocked
-                        ? 'Morning wake-up requirement satisfied. Commute & Dawn Coin rewards are unlocked.'
-                        : 'Start your camera or upload an exercise frame to begin AI verification.'}
+                      : weekendAlarmOffToday
+                        ? 'Weekend alarms are disabled. Switch to Free Workout to earn Dawn Coins anytime.'
+                        : morningUnlocked
+                          ? 'Morning wake-up requirement satisfied. Commute & Dawn Coin rewards are unlocked.'
+                          : 'Start your camera or upload an exercise frame to begin AI verification.'}
               </p>
             </div>
             {!activeLocked && (

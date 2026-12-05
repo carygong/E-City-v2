@@ -388,6 +388,12 @@ export const OnboardingSurvey: React.FC<OnboardingSurveyProps> = ({
   const [timezone, setTimezone] = useState(initialSurvey?.timezone ?? '');
   const [timezoneSearch, setTimezoneSearch] = useState('');
   const [weekdayWakeTime, setWeekdayWakeTime] = useState(initialSurvey?.weekdayWakeTime ?? '07:00');
+  const [weekendAlarmEnabled, setWeekendAlarmEnabled] = useState<boolean>(
+    initialSurvey?.weekendAlarmEnabled ?? true
+  );
+  const [weekendWakeTime, setWeekendWakeTime] = useState(
+    initialSurvey?.weekendWakeTime ?? '09:00'
+  );
   const [sleepTime, setSleepTime] = useState(initialSurvey?.sleepTime ?? '22:30');
   const [exerciseType, setExerciseType] = useState<ExerciseType>(
     isValidExerciseType(initialSurvey?.exerciseType)
@@ -438,6 +444,8 @@ export const OnboardingSurvey: React.FC<OnboardingSurveyProps> = ({
     setRole(initialSurvey.role);
     setTimezone(initialSurvey.timezone);
     setWeekdayWakeTime(initialSurvey.weekdayWakeTime);
+    setWeekendAlarmEnabled(initialSurvey.weekendAlarmEnabled ?? true);
+    setWeekendWakeTime(initialSurvey.weekendWakeTime ?? '09:00');
     setSleepTime(initialSurvey.sleepTime);
     setExerciseType(
       isValidExerciseType(initialSurvey.exerciseType)
@@ -530,6 +538,14 @@ export const OnboardingSurvey: React.FC<OnboardingSurveyProps> = ({
       return;
     }
 
+    if (weekendAlarmEnabled) {
+      const weekendWakeMins = timeToMinutes(weekendWakeTime);
+      if (weekendWakeMins < 3 * 60 || weekendWakeMins > 14 * 60) {
+        setFormError('Weekend wake-up time must be between 3:00 AM and 2:00 PM.');
+        return;
+      }
+    }
+
     const sleepMins = timeToMinutes(sleepTime);
     const validSleep = sleepMins === 0 || (sleepMins >= 18 * 60 && sleepMins <= 23 * 60 + 59);
     if (!validSleep) {
@@ -600,6 +616,8 @@ export const OnboardingSurvey: React.FC<OnboardingSurveyProps> = ({
       role,
       timezone,
       weekdayWakeTime,
+      weekendAlarmEnabled,
+      weekendWakeTime,
       sleepTime,
       exerciseType,
       exerciseTargetMode,
@@ -711,11 +729,13 @@ export const OnboardingSurvey: React.FC<OnboardingSurveyProps> = ({
               </dd>
             </div>
             <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
-              <dt className="text-xs text-slate-500">Weekday Wake-Up & Sleep</dt>
-              <dd className="font-mono font-semibold tabular-nums text-slate-900 mt-0.5">
-                {initialSurvey.weekdayWakeTime} wake ·{' '}
-                {initialSurvey.sleepTime === '00:00' ? '00:00 (12 AM)' : initialSurvey.sleepTime}{' '}
-                sleep
+              <dt className="text-xs text-slate-500">Wake-Up &amp; Sleep Schedule</dt>
+              <dd className="font-mono font-semibold tabular-nums text-slate-900 mt-0.5 text-xs">
+                Weekdays {initialSurvey.weekdayWakeTime} ·{' '}
+                {initialSurvey.weekendAlarmEnabled === false
+                  ? 'Weekend No Alarm'
+                  : `Weekend ${initialSurvey.weekendWakeTime ?? '09:00'}`}{' '}
+                · Sleep {initialSurvey.sleepTime === '00:00' ? '00:00 (12 AM)' : initialSurvey.sleepTime}
               </dd>
             </div>
             <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200">
@@ -1179,6 +1199,79 @@ export const OnboardingSurvey: React.FC<OnboardingSurveyProps> = ({
                   />
                 </div>
               </div>
+            </div>
+
+            <div className="md:col-span-2 p-4 rounded-lg bg-slate-50 border border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <label htmlFor="survey-weekend-wake-time" className="block text-sm font-semibold text-slate-900">
+                    Weekend Wake-Up Schedule <span className="font-normal text-slate-500">(Sat &amp; Sun · 3am – 2pm)</span>
+                  </label>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Pick a weekend wake-up alarm time or turn off alarms completely during the weekend.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setWeekendAlarmEnabled(true)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                      weekendAlarmEnabled
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Set Weekend Time
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWeekendAlarmEnabled(false)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                      !weekendAlarmEnabled
+                        ? 'bg-slate-900 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    No Alarm on Weekends
+                  </button>
+                </div>
+              </div>
+
+              {weekendAlarmEnabled ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    id="survey-weekend-wake-time"
+                    type="time"
+                    min="03:00"
+                    max="14:00"
+                    required
+                    value={weekendWakeTime}
+                    onChange={(e) => setWeekendWakeTime(e.target.value)}
+                    className="w-40 h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-600"
+                  />
+                  <div className="flex flex-wrap gap-1.5">
+                    {['08:00', '09:00', '10:00', '11:00', '12:00'].map((slot) => (
+                      <button
+                        key={slot}
+                        type="button"
+                        onClick={() => setWeekendWakeTime(slot)}
+                        className={`px-2.5 py-1.5 rounded text-xs font-mono border bg-white ${
+                          weekendWakeTime === slot
+                            ? 'border-blue-600 bg-blue-50 text-blue-700 font-semibold'
+                            : 'border-slate-200 text-slate-600 hover:border-slate-300'
+                        }`}
+                      >
+                        {slot}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs font-medium text-emerald-700">
+                  Weekend alarms disabled — no wake-up siren or mandatory exercise alarm will ring on Saturdays or Sundays.
+                </p>
+              )}
             </div>
           </div>
 

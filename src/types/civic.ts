@@ -44,6 +44,8 @@ export interface CitizenSurveyData {
   role: CitizenRole;
   timezone: string;
   weekdayWakeTime: string; // 03:00 - 11:00
+  weekendAlarmEnabled?: boolean;
+  weekendWakeTime?: string; // 03:00 - 14:00 (when weekendAlarmEnabled is true)
   sleepTime: string; // 18:00 - 00:00 (24h, 00:00 = midnight)
   exerciseType: ExerciseType;
   exerciseTargetMode: TargetUnit;
@@ -172,10 +174,17 @@ export interface BugReportEntry {
   status: string;
 }
 
+export interface VacationDay {
+  id: string;
+  date: string; // YYYY-MM-DD
+  label: string;
+}
+
 export interface PermissionPreferences {
   autoStartExerciseCamera: boolean;
   allowSosDuringLocks: boolean;
   breakReturnAlerts: boolean;
+  scheduleStatusNotifications: boolean;
 }
 
 export type MarketplaceCategory = 'headgear' | 'eyewear' | 'outfits' | 'backdrops' | 'frames';

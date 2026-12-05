@@ -22,6 +22,8 @@ export interface LiveZonedTime {
   formatted12: string;
   dateLabel: string;
   dateKey: string;
+  weekdayShort: string;
+  isWeekend: boolean;
   secondsUntilMidnight: number;
 }
 
@@ -274,6 +276,11 @@ export function getLiveZonedTime(timezoneValue?: string | null, date = new Date(
       month: 'short',
       day: 'numeric',
     }).format(date);
+    const weekdayShort = new Intl.DateTimeFormat('en-US', {
+      timeZone: iana,
+      weekday: 'short',
+    }).format(date);
+    const isWeekend = weekdayShort === 'Sat' || weekdayShort === 'Sun';
 
     return {
       iana,
@@ -285,6 +292,8 @@ export function getLiveZonedTime(timezoneValue?: string | null, date = new Date(
       formatted12,
       dateLabel,
       dateKey,
+      weekdayShort,
+      isWeekend,
       secondsUntilMidnight,
     };
   } catch {
@@ -295,6 +304,9 @@ export function getLiveZonedTime(timezoneValue?: string | null, date = new Date(
       date.getDate()
     ).padStart(2, '0')}`;
     const secondsUntilMidnight = Math.max(0, 86400 - (hours24 * 3600 + minutes * 60 + seconds));
+    const dayIdx = date.getDay();
+    const weekdayShort = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][dayIdx] ?? 'Mon';
+    const isWeekend = dayIdx === 0 || dayIdx === 6;
     return {
       iana,
       hours24,
@@ -309,6 +321,8 @@ export function getLiveZonedTime(timezoneValue?: string | null, date = new Date(
         day: 'numeric',
       }),
       dateKey,
+      weekdayShort,
+      isWeekend,
       secondsUntilMidnight,
     };
   }

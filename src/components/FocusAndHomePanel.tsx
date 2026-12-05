@@ -22,6 +22,7 @@ import {
   type CitizenAppItem,
   type CitizenCredentials,
   type HomeMuteState,
+  type VacationDay,
   type WorkPeriod,
   minutesToTime,
   timeToMinutes,
@@ -53,6 +54,7 @@ interface FocusAndHomePanelProps {
   onCredentialsChange: (creds: CitizenCredentials) => void;
   onOpenMapsApp: () => void;
   onOpenSettingsApp?: () => void;
+  todayVacation?: VacationDay | null;
 }
 
 function getAppIcon(app: CitizenAppItem) {
@@ -101,6 +103,7 @@ export const FocusAndHomePanel: React.FC<FocusAndHomePanelProps> = ({
   onCredentialsChange,
   onOpenMapsApp,
   onOpenSettingsApp,
+  todayVacation = null,
 }) => {
   const [newLabel, setNewLabel] = useState('Study Session');
   const [newType, setNewType] = useState<'work' | 'break'>('work');
@@ -135,7 +138,7 @@ export const FocusAndHomePanel: React.FC<FocusAndHomePanelProps> = ({
       return `Muted at home (${remainingMute > 0 ? `${remainingMute}m left` : 'active'}) — irreversible without 20x override`;
     }
 
-    if (activePeriod?.type === 'work' || (arrivedAtWork && activePeriod?.type !== 'break' && !isAtHome)) {
+    if (!todayVacation && (activePeriod?.type === 'work' || (arrivedAtWork && activePeriod?.type !== 'break' && !isAtHome))) {
       return activePeriod
         ? `Shut down during ${activePeriod.label} (unlocks at ${activePeriod.endTime})`
         : 'Shut down while at workplace / school';
@@ -193,7 +196,8 @@ export const FocusAndHomePanel: React.FC<FocusAndHomePanelProps> = ({
   };
 
   const isWorkPeriodLocked =
-    activePeriod?.type === 'work' || (arrivedAtWork && activePeriod?.type !== 'break' && !isAtHome);
+    !todayVacation &&
+    (activePeriod?.type === 'work' || (arrivedAtWork && activePeriod?.type !== 'break' && !isAtHome));
   const isBreakUnlocked = activePeriod?.type === 'break';
 
   return (
@@ -235,11 +239,13 @@ export const FocusAndHomePanel: React.FC<FocusAndHomePanelProps> = ({
                 ? `Bedtime Lock Active (30 min before ${bedtime})`
                 : homeMute.active
                   ? `Home Irreversible Mute Active (${homeMute.durationMinutes} min)`
-                  : isBreakUnlocked
-                    ? `Break Period (${activePeriod?.startTime}–${activePeriod?.endTime}): All Apps Unlocked`
-                    : isWorkPeriodLocked
-                      ? `${activePeriod?.label ?? 'Work/School Hours'}: Only Necessities Allowed`
-                      : 'Free Period: All Apps Available'}
+                  : todayVacation
+                    ? `Vacation Day (${todayVacation.label}): Work Locks Paused`
+                    : isBreakUnlocked
+                      ? `Break Period (${activePeriod?.startTime}–${activePeriod?.endTime}): All Apps Unlocked`
+                      : isWorkPeriodLocked
+                        ? `${activePeriod?.label ?? 'Work/School Hours'}: Only Necessities Allowed`
+                        : 'Free Period: All Apps Available'}
             </p>
             <p className="text-slate-500">
               Texting, Settings, Google Maps, and Phone & SOS stay accessible at all times.

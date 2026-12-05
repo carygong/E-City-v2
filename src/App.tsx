@@ -2,7 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { APIProvider } from '@vis.gl/react-google-maps';
 import {
   AlertCircle,
+  Bell,
+  BellOff,
   BellRing,
+  Briefcase,
+  Calendar,
   Clock,
   Compass,
   LogIn,
@@ -10,6 +14,8 @@ import {
   Settings,
   ShieldCheck,
   ShoppingBag,
+  Trash2,
+  X,
 } from 'lucide-react';
 import { CommuteMapPanel } from './components/CommuteMapPanel';
 import { CurrencyIcon } from './components/CurrencyIcon';
@@ -45,6 +51,7 @@ import {
   type PlaceLocation,
   type ProfileCustomization,
   type TargetUnit,
+  type VacationDay,
   type WorkPeriod,
   minutesToTime,
   timeToMinutes,
@@ -78,6 +85,9 @@ const DAILY_STOCK_KEY = 'dawnpaws_daily_market_stock_v1';
 const PROFILE_CUSTOM_KEY = 'civicpace_profile_custom_v1';
 const UNLOCKED_COSMETICS_KEY = 'civicpace_unlocked_cosmetics_v1';
 const USERNAME_STORAGE_KEY = 'civicpace_username_v1';
+const WEEKEND_ALARM_ENABLED_KEY = 'civicpace_weekend_alarm_enabled_v1';
+const WEEKEND_WAKE_TIME_KEY = 'civicpace_weekend_wake_time_v1';
+const VACATION_DAYS_STORAGE_KEY = 'civicpace_vacation_days_v1';
 
 interface ServerCitizenAccount {
   username: string;
@@ -249,12 +259,57 @@ export default function App() {
     [activeTimezone, liveNowDate, survey?.timezone]
   );
 
+  const [dayPreviewMode, setDayPreviewMode] = useState<'auto' | 'weekday' | 'weekend'>('auto');
   const currentTimeMinutes = useLiveClock ? liveZonedTime.totalMinutes : simMinutes;
+  const isWeekend =
+    dayPreviewMode === 'auto' ? liveZonedTime.isWeekend : dayPreviewMode === 'weekend';
+  const dayLabel =
+    dayPreviewMode === 'auto'
+      ? `${liveZonedTime.weekdayShort} · ${liveZonedTime.isWeekend ? 'Weekend' : 'Weekday'}`
+      : dayPreviewMode === 'weekend'
+        ? 'Weekend (Preview)'
+        : 'Weekday (Preview)';
 
-  // Phase 1: Morning Exercise Alarm
+  // Phase 1: Morning Exercise Alarm (Weekday + Weekend schedule)
   const [alarmTime, setAlarmTime] = useState<string>(() =>
     survey?.completed ? survey.weekdayWakeTime : '07:00'
   );
+  const [weekendAlarmEnabled, setWeekendAlarmEnabled] = useState<boolean>(() => {
+    try {
+      const stored = window.localStorage.getItem(WEEKEND_ALARM_ENABLED_KEY);
+      if (stored === 'false') return false;
+      if (stored === 'true') return true;
+    } catch {
+      // Ignore storage errors
+    }
+    return survey?.weekendAlarmEnabled ?? true;
+  });
+  const [weekendWakeTime, setWeekendWakeTime] = useState<string>(() => {
+    try {
+      const stored = window.localStorage.getItem(WEEKEND_WAKE_TIME_KEY);
+      if (stored) return stored;
+    } catch {
+      // Ignore storage errors
+    }
+    return survey?.weekendWakeTime ?? '09:00';
+  });
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WEEKEND_ALARM_ENABLED_KEY, String(weekendAlarmEnabled));
+      window.localStorage.setItem(WEEKEND_WAKE_TIME_KEY, weekendWakeTime);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [weekendAlarmEnabled, weekendWakeTime]);
+
+  const alarmSuppressedForWeekend = isWeekend && !weekendAlarmEnabled;
+  const effectiveWakeTime = alarmSuppressedForWeekend
+    ? null
+    : isWeekend
+      ? weekendWakeTime
+      : alarmTime;
+
   const [exerciseType, setExerciseType] = useState<ExerciseType>(() =>
     survey?.completed ? survey.exerciseType : 'jumping_jacks'
   );
@@ -292,16 +347,34 @@ export default function App() {
     ledgerId: `led_free_${Date.now()}`,
   });
 
-  // Start alarm tone automatically only after leaving the starting screen with onboarding completed
+  // Start alarm tone automatically only after leaving the starting screen with onboarding completed (unless disabled on weekends)
   useEffect(() => {
+    if (alarmSuppressedForWeekend) {
+      setAlarmRinging(false);
+      return;
+    }
     if (!showStartScreen && survey?.completed && !loggedOut && !morningUnlocked && completedReps === 0) {
       setAlarmRinging(true);
     }
-  }, [showStartScreen, survey?.completed, loggedOut, morningUnlocked, completedReps]);
+  }, [
+    alarmSuppressedForWeekend,
+    showStartScreen,
+    survey?.completed,
+    loggedOut,
+    morningUnlocked,
+    completedReps,
+  ]);
 
   // Persistent high-volume dual-oscillator wake-up alarm siren across all tabs/sections
   useEffect(() => {
-    if (showStartScreen || !survey?.completed || loggedOut || !alarmRinging || morningUnlocked) {
+    if (
+      showStartScreen ||
+      !survey?.completed ||
+      loggedOut ||
+      !alarmRinging ||
+      morningUnlocked ||
+      alarmSuppressedForWeekend
+    ) {
       return;
     }
 
@@ -370,7 +443,14 @@ export default function App() {
       window.removeEventListener('keydown', resumeOnGesture);
       window.clearInterval(interval);
     };
-  }, [alarmRinging, loggedOut, morningUnlocked, showStartScreen, survey?.completed]);
+  }, [
+    alarmRinging,
+    alarmSuppressedForWeekend,
+    loggedOut,
+    morningUnlocked,
+    showStartScreen,
+    survey?.completed,
+  ]);
 
   // Phase 2: Commute, Friend Bonus & Live Device Location
   const {
@@ -552,12 +632,17 @@ export default function App() {
   const [googleAccount, setGoogleAccount] = useState<string>(() => {
     return window.localStorage.getItem(GOOGLE_STORAGE_KEY) || '';
   });
-  const [permissionPrefs, setPermissionPrefs] = useState<PermissionPreferences>(() =>
-    loadJsonStorage<PermissionPreferences>(PERMS_STORAGE_KEY, {
-      autoStartExerciseCamera: true,
-      allowSosDuringLocks: true,
-      breakReturnAlerts: true,
-    })
+  const [permissionPrefs, setPermissionPrefs] = useState<PermissionPreferences>(() => {
+    const loaded = loadJsonStorage<Partial<PermissionPreferences>>(PERMS_STORAGE_KEY, {});
+    return {
+      autoStartExerciseCamera: loaded.autoStartExerciseCamera ?? true,
+      allowSosDuringLocks: loaded.allowSosDuringLocks ?? true,
+      breakReturnAlerts: loaded.breakReturnAlerts ?? true,
+      scheduleStatusNotifications: loaded.scheduleStatusNotifications ?? true,
+    };
+  });
+  const [vacationDays, setVacationDays] = useState<VacationDay[]>(() =>
+    loadJsonStorage<VacationDay[]>(VACATION_DAYS_STORAGE_KEY, [])
   );
   const [bugReports, setBugReports] = useState<BugReportEntry[]>(() =>
     loadJsonStorage<BugReportEntry[]>(BUGS_STORAGE_KEY, [])
@@ -576,13 +661,22 @@ export default function App() {
       window.localStorage.setItem(EMAIL_STORAGE_KEY, profileEmail);
       window.localStorage.setItem(GOOGLE_STORAGE_KEY, googleAccount);
       window.localStorage.setItem(PERMS_STORAGE_KEY, JSON.stringify(permissionPrefs));
+      window.localStorage.setItem(VACATION_DAYS_STORAGE_KEY, JSON.stringify(vacationDays));
       window.localStorage.setItem(BUGS_STORAGE_KEY, JSON.stringify(bugReports));
       window.localStorage.setItem(PROFILE_CUSTOM_KEY, JSON.stringify(profileCustomization));
       window.localStorage.setItem(UNLOCKED_COSMETICS_KEY, JSON.stringify(unlockedCosmetics));
     } catch {
       // Ignore
     }
-  }, [bugReports, googleAccount, permissionPrefs, profileCustomization, profileEmail, unlockedCosmetics]);
+  }, [
+    bugReports,
+    googleAccount,
+    permissionPrefs,
+    profileCustomization,
+    profileEmail,
+    unlockedCosmetics,
+    vacationDays,
+  ]);
 
   const [homeMute, setHomeMute] = useState<HomeMuteState>({
     active: false,
@@ -627,6 +721,9 @@ export default function App() {
           permissionPrefs,
           homeLocation,
           workplaceLocation: targetSurvey?.workplace || workplaceLocation,
+          weekendAlarmEnabled,
+          weekendWakeTime,
+          vacationDays,
           freeTotalSetsCompleted,
           freeTotalCoinsEarned,
         },
@@ -653,6 +750,9 @@ export default function App() {
       survey,
       theme,
       unlockedCosmetics,
+      vacationDays,
+      weekendAlarmEnabled,
+      weekendWakeTime,
       workplaceLocation,
     ]
   );
@@ -796,7 +896,16 @@ export default function App() {
         setTheme(savedState.theme);
       }
       if (savedState.permissionPrefs && typeof savedState.permissionPrefs === 'object') {
-        setPermissionPrefs(savedState.permissionPrefs as PermissionPreferences);
+        const loadedPerms = savedState.permissionPrefs as Partial<PermissionPreferences>;
+        setPermissionPrefs({
+          autoStartExerciseCamera: loadedPerms.autoStartExerciseCamera ?? true,
+          allowSosDuringLocks: loadedPerms.allowSosDuringLocks ?? true,
+          breakReturnAlerts: loadedPerms.breakReturnAlerts ?? true,
+          scheduleStatusNotifications: loadedPerms.scheduleStatusNotifications ?? true,
+        });
+      }
+      if (Array.isArray(savedState.vacationDays)) {
+        setVacationDays(savedState.vacationDays as VacationDay[]);
       }
       if (savedState.homeLocation && typeof savedState.homeLocation === 'object') {
         setHomeLocation(savedState.homeLocation as PlaceLocation);
@@ -820,6 +929,17 @@ export default function App() {
         setTargetUnit(normalizedSurvey.exerciseTargetMode);
         setTargetReps(normalizedSurvey.exerciseTargetAmount);
       }
+
+      const nextWeekendEnabled =
+        typeof savedState.weekendAlarmEnabled === 'boolean'
+          ? savedState.weekendAlarmEnabled
+          : normalizedSurvey?.weekendAlarmEnabled ?? true;
+      const nextWeekendWake =
+        typeof savedState.weekendWakeTime === 'string'
+          ? savedState.weekendWakeTime
+          : normalizedSurvey?.weekendWakeTime ?? '09:00';
+      setWeekendAlarmEnabled(nextWeekendEnabled);
+      setWeekendWakeTime(nextWeekendWake);
 
       setLoggedOut(false);
       setShowStartScreen(false);
@@ -1062,7 +1182,13 @@ export default function App() {
       setActiveTimezone(normalizedData.timezone);
       setProfileEmail(normalizedData.email);
       setAlarmTime(normalizedData.weekdayWakeTime);
-      setSimMinutes(timeToMinutes(normalizedData.weekdayWakeTime));
+      const nextWeekendEnabled = normalizedData.weekendAlarmEnabled ?? true;
+      const nextWeekendWake = normalizedData.weekendWakeTime ?? '09:00';
+      setWeekendAlarmEnabled(nextWeekendEnabled);
+      setWeekendWakeTime(nextWeekendWake);
+      setSimMinutes(
+        timeToMinutes(isWeekend ? nextWeekendWake : normalizedData.weekdayWakeTime)
+      );
       setUseLiveClock(true);
       setBedtime(normalizedData.sleepTime);
       setExerciseType(normalizedData.exerciseType);
@@ -1070,7 +1196,7 @@ export default function App() {
       setTargetReps(normalizedData.exerciseTargetAmount);
       setCompletedReps(0);
       setMorningUnlocked(false);
-      setAlarmRinging(true);
+      setAlarmRinging(!(isWeekend && !nextWeekendEnabled));
       if (normalizedData.workplace) {
         setWorkplaceLocation(normalizedData.workplace);
       }
@@ -1084,7 +1210,7 @@ export default function App() {
       setActiveSection('alarm');
       return { ok: true };
     },
-    [authToken, buildAccountPayload, credentials.username]
+    [authToken, buildAccountPayload, credentials.username, isWeekend]
   );
 
   const handleUnlockSurveyForEdit = useCallback(() => {
@@ -1118,6 +1244,9 @@ export default function App() {
           PROFILE_CUSTOM_KEY,
           UNLOCKED_COSMETICS_KEY,
           USERNAME_STORAGE_KEY,
+          WEEKEND_ALARM_ENABLED_KEY,
+          WEEKEND_WAKE_TIME_KEY,
+          VACATION_DAYS_STORAGE_KEY,
         ].forEach((k) => window.localStorage.removeItem(k));
       } catch {
         // Ignore
@@ -1126,6 +1255,10 @@ export default function App() {
       setLoggedOut(false);
       setMorningUnlocked(false);
       setCompletedReps(0);
+      setWeekendAlarmEnabled(true);
+      setWeekendWakeTime('09:00');
+      setVacationDays([]);
+      setDayPreviewMode('auto');
       setActiveTimezone('');
       setGoogleAccount('');
       setProfileCustomization(DEFAULT_PROFILE_CUSTOMIZATION);
@@ -1196,8 +1329,8 @@ export default function App() {
   const handleResetExercise = useCallback(() => {
     setCompletedReps(0);
     setMorningUnlocked(false);
-    setAlarmRinging(true);
-  }, []);
+    setAlarmRinging(!alarmSuppressedForWeekend);
+  }, [alarmSuppressedForWeekend]);
 
   const handleStartNextFreeSet = useCallback(() => {
     freeProgressRef.current = {
@@ -1423,6 +1556,135 @@ export default function App() {
     return null;
   }, [currentTimeMinutes, periods]);
 
+  const workPeriods = useMemo(() => periods.filter((p) => p.type === 'work'), [periods]);
+  const todayVacation = useMemo(
+    () => vacationDays.find((v) => v.date === liveZonedTime.dateKey) ?? null,
+    [liveZonedTime.dateKey, vacationDays]
+  );
+  const upcomingVacations = useMemo(
+    () =>
+      [...vacationDays]
+        .filter((v) => v.date >= liveZonedTime.dateKey)
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    [liveZonedTime.dateKey, vacationDays]
+  );
+  const isDuringWorkHours =
+    !todayVacation &&
+    (activePeriod?.type === 'work' || (arrivedAtWork && activePeriod?.type !== 'break' && !isAtHome));
+
+  const [showNotificationPanel, setShowNotificationPanel] = useState(false);
+  const [quickVacDate, setQuickVacDate] = useState<string>(() => liveZonedTime.dateKey);
+  const [quickVacLabel, setQuickVacLabel] = useState<string>('');
+  const [notificationToast, setNotificationToast] = useState<{
+    id: string;
+    title: string;
+    body: string;
+    timestamp: string;
+  } | null>(null);
+  const lastAutoDigestKeyRef = useRef<string>('');
+
+  const handleAddVacationDay = useCallback((day: VacationDay) => {
+    setVacationDays((prev) =>
+      [...prev, day].sort((a, b) => a.date.localeCompare(b.date))
+    );
+  }, []);
+
+  const handleRemoveVacationDay = useCallback((id: string) => {
+    setVacationDays((prev) => prev.filter((v) => v.id !== id));
+  }, []);
+
+  const pushScheduleNotification = useCallback((): boolean => {
+    if (!permissionPrefs.scheduleStatusNotifications || isDuringWorkHours) {
+      return false;
+    }
+
+    const totalWorkMins = workPeriods.reduce(
+      (acc, wp) => acc + Math.max(0, timeToMinutes(wp.endTime) - timeToMinutes(wp.startTime)),
+      0
+    );
+    const workSpan =
+      workPeriods.length > 0
+        ? `${workPeriods[0].startTime}–${workPeriods[workPeriods.length - 1].endTime} (${(
+            totalWorkMins / 60
+          ).toFixed(1)}h)`
+        : 'No work hours scheduled';
+    const vacSummary = todayVacation
+      ? `Today is Vacation (${todayVacation.label})`
+      : upcomingVacations.length > 0
+        ? `Next vacation: ${upcomingVacations[0].label} (${upcomingVacations[0].date}) · ${upcomingVacations.length} upcoming`
+        : '0 upcoming vacation days scheduled';
+
+    const title = todayVacation
+      ? `Vacation Day: ${todayVacation.label}`
+      : 'Vacation Days & Work Hours';
+    const body = `${vacSummary} | Work hours: ${workSpan}`;
+    const id = `notif_${Date.now()}`;
+
+    setNotificationToast({
+      id,
+      title,
+      body,
+      timestamp: minutesToTime(currentTimeMinutes),
+    });
+
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(title, { body });
+      } catch {
+        // Ignore browser notification errors in restricted iframes
+      }
+    }
+    return true;
+  }, [
+    currentTimeMinutes,
+    isDuringWorkHours,
+    permissionPrefs.scheduleStatusNotifications,
+    todayVacation,
+    upcomingVacations,
+    workPeriods,
+  ]);
+
+  // Immediately dismiss any pushed notification when entering work hours or disabling schedule notifications
+  useEffect(() => {
+    if (isDuringWorkHours || !permissionPrefs.scheduleStatusNotifications) {
+      setNotificationToast(null);
+    }
+  }, [isDuringWorkHours, permissionPrefs.scheduleStatusNotifications]);
+
+  // Auto-dismiss notification toast after 9 seconds
+  useEffect(() => {
+    if (!notificationToast) return;
+    const timer = window.setTimeout(() => setNotificationToast(null), 9000);
+    return () => window.clearTimeout(timer);
+  }, [notificationToast]);
+
+  // Push daily vacation & work-hours digest once per day ONLY outside work hours
+  useEffect(() => {
+    if (
+      showStartScreen ||
+      loggedOut ||
+      !survey?.completed ||
+      !permissionPrefs.scheduleStatusNotifications ||
+      isDuringWorkHours
+    ) {
+      return;
+    }
+    const digestKey = `${liveZonedTime.dateKey}_${vacationDays.length}_${workPeriods.length}`;
+    if (lastAutoDigestKeyRef.current === digestKey) return;
+    lastAutoDigestKeyRef.current = digestKey;
+    pushScheduleNotification();
+  }, [
+    isDuringWorkHours,
+    liveZonedTime.dateKey,
+    loggedOut,
+    permissionPrefs.scheduleStatusNotifications,
+    pushScheduleNotification,
+    showStartScreen,
+    survey?.completed,
+    vacationDays.length,
+    workPeriods.length,
+  ]);
+
   const arrivalDeadlineMinutes = useMemo(() => {
     const firstWork = periods.find((p) => p.type === 'work');
     return firstWork ? timeToMinutes(firstWork.startTime) : 8 * 60 + 30;
@@ -1528,12 +1790,12 @@ export default function App() {
   const isBedtimeLocked = useMemo(() => {
     const bedMins = timeToMinutes(bedtime);
     const lockStart = ((bedMins - 30) % 1440 + 1440) % 1440;
-    const wakeMins = timeToMinutes(alarmTime);
+    const wakeMins = timeToMinutes(isWeekend ? weekendWakeTime : alarmTime);
     if (lockStart < wakeMins) {
       return currentTimeMinutes >= lockStart && currentTimeMinutes < wakeMins;
     }
     return currentTimeMinutes >= lockStart || currentTimeMinutes < wakeMins;
-  }, [alarmTime, bedtime, currentTimeMinutes]);
+  }, [alarmTime, bedtime, currentTimeMinutes, isWeekend, weekendWakeTime]);
 
   // Home mute expiration check
   useEffect(() => {
@@ -1615,13 +1877,19 @@ export default function App() {
     ? 'Bedtime Lock (-30m)'
     : homeMute.active
       ? 'Irreversible Home Mute'
-      : activePeriod?.type === 'work'
-        ? 'Focus Apps Locked'
-        : activePeriod?.type === 'break'
-          ? 'Break: Apps Unlocked'
-          : alarmRinging && !morningUnlocked
-            ? 'Wake-Up Exercise Due'
-            : 'Open Schedule';
+      : todayVacation
+        ? `Vacation · ${todayVacation.label}`
+        : activePeriod?.type === 'work'
+          ? 'Focus Apps Locked'
+          : activePeriod?.type === 'break'
+            ? 'Break: Apps Unlocked'
+            : alarmSuppressedForWeekend
+              ? 'Weekend · No Alarm'
+              : alarmRinging && !morningUnlocked
+                ? isWeekend
+                  ? 'Weekend Wake-Up Due'
+                  : 'Wake-Up Exercise Due'
+                : 'Open Schedule';
 
   const surveyGateActive = !survey?.completed;
   const exerciseUnitShort = targetUnit === 'seconds' ? 'sec' : 'reps';
@@ -1766,6 +2034,209 @@ export default function App() {
               </div>
             ) : (
               <>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setShowNotificationPanel((v) => !v)}
+                    aria-label="Vacation days and work hours notifications"
+                    className={`min-h-[36px] px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                      showNotificationPanel
+                        ? 'border-blue-600 bg-blue-50 text-blue-700'
+                        : isDuringWorkHours
+                          ? 'border-amber-300 bg-amber-50 text-amber-800'
+                          : 'border-slate-200 text-slate-700 hover:border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {isDuringWorkHours || !permissionPrefs.scheduleStatusNotifications ? (
+                      <BellOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Bell className="w-3.5 h-3.5 text-blue-600" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {isDuringWorkHours ? 'Work Quiet' : 'Alerts'}
+                    </span>
+                  </button>
+
+                  {showNotificationPanel && (
+                    <div
+                      role="dialog"
+                      aria-label="Vacation days and work hours notification panel"
+                      className="absolute right-0 mt-2 w-80 sm:w-96 bg-white border border-slate-200 rounded-xl shadow-lg p-4 space-y-3.5 z-50"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-bold text-slate-900">
+                            Vacation Days &amp; Work Hours
+                          </h3>
+                          <p className="text-[11px] text-slate-500">
+                            {isDuringWorkHours
+                              ? 'Silent mode active — no notifications are pushed during work hours.'
+                              : permissionPrefs.scheduleStatusNotifications
+                                ? 'Notifications enabled outside work hours.'
+                                : 'Schedule notifications turned off.'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowNotificationPanel(false)}
+                          aria-label="Close notifications panel"
+                          className="p-1 text-slate-400 hover:text-slate-700"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <label className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs text-slate-800 cursor-pointer">
+                        <span className="font-medium">
+                          Notify outside work hours
+                        </span>
+                        <input
+                          type="checkbox"
+                          checked={permissionPrefs.scheduleStatusNotifications}
+                          onChange={(e) =>
+                            setPermissionPrefs((prev) => ({
+                              ...prev,
+                              scheduleStatusNotifications: e.target.checked,
+                            }))
+                          }
+                          className="w-4 h-4 accent-blue-600 shrink-0"
+                        />
+                      </label>
+
+                      {/* Work Hours Overview */}
+                      <div className="p-3 rounded-lg border border-slate-200 space-y-1.5">
+                        <div className="flex items-center justify-between text-xs font-semibold text-slate-900">
+                          <span className="flex items-center gap-1.5">
+                            <Briefcase className="w-3.5 h-3.5 text-blue-600" />
+                            <span>Work Hours</span>
+                          </span>
+                          <span
+                            className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                              isDuringWorkHours
+                                ? 'bg-amber-100 text-amber-900'
+                                : 'bg-emerald-100 text-emerald-800'
+                            }`}
+                          >
+                            {isDuringWorkHours ? 'IN WORK HOURS (PAUSED)' : 'OUTSIDE WORK'}
+                          </span>
+                        </div>
+                        {workPeriods.length === 0 ? (
+                          <p className="text-[11px] text-slate-500">No work periods configured.</p>
+                        ) : (
+                          <ul className="space-y-1 text-xs text-slate-600">
+                            {workPeriods.map((wp) => (
+                              <li key={wp.id} className="flex items-center justify-between gap-2">
+                                <span className="truncate">{wp.label}</span>
+                                <span className="font-mono tabular-nums text-slate-900 shrink-0">
+                                  {wp.startTime}–{wp.endTime}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      {/* Vacation Days Overview & Quick Add */}
+                      <div className="p-3 rounded-lg border border-slate-200 space-y-2">
+                        <div className="flex items-center justify-between text-xs font-semibold text-slate-900">
+                          <span className="flex items-center gap-1.5">
+                            <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Vacation Days</span>
+                          </span>
+                          <span className="text-[11px] font-mono text-slate-500">
+                            {vacationDays.length} saved
+                          </span>
+                        </div>
+
+                        {vacationDays.length === 0 ? (
+                          <p className="text-[11px] text-slate-500">
+                            No vacation days added yet.
+                          </p>
+                        ) : (
+                          <ul className="space-y-1 max-h-24 overflow-y-auto text-xs">
+                            {vacationDays.map((vac) => (
+                              <li
+                                key={vac.id}
+                                className="flex items-center justify-between gap-2 text-slate-700"
+                              >
+                                <span className="truncate">
+                                  <strong className="font-mono text-slate-900 mr-1.5">
+                                    {vac.date}
+                                  </strong>
+                                  {vac.label}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveVacationDay(vac.id)}
+                                  aria-label={`Remove ${vac.label}`}
+                                  className="p-0.5 text-slate-400 hover:text-red-600 shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+
+                        <div className="flex gap-1.5 pt-1 border-t border-slate-100">
+                          <input
+                            type="date"
+                            value={quickVacDate}
+                            onChange={(e) => setQuickVacDate(e.target.value)}
+                            aria-label="Quick vacation date"
+                            className="h-8 px-1.5 rounded border border-slate-300 text-[11px] font-mono w-32"
+                          />
+                          <input
+                            type="text"
+                            value={quickVacLabel}
+                            onChange={(e) => setQuickVacLabel(e.target.value)}
+                            placeholder="Label"
+                            aria-label="Quick vacation label"
+                            className="flex-1 min-w-0 h-8 px-2 rounded border border-slate-300 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!quickVacDate) return;
+                              handleAddVacationDay({
+                                id: `vac_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                                date: quickVacDate,
+                                label: quickVacLabel.trim() || 'Vacation Day',
+                              });
+                              setQuickVacLabel('');
+                            }}
+                            className="h-8 px-2.5 rounded bg-slate-900 text-white text-[11px] font-semibold hover:bg-slate-800 whitespace-nowrap"
+                          >
+                            Add
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowNotificationPanel(false);
+                            setSettingsTab('all');
+                            setActiveSection('settings');
+                          }}
+                          className="text-xs font-medium text-slate-600 hover:text-slate-900 underline"
+                        >
+                          Notification Settings
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDuringWorkHours || !permissionPrefs.scheduleStatusNotifications}
+                          onClick={() => pushScheduleNotification()}
+                          className="h-8 px-3 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                        >
+                          {isDuringWorkHours ? 'Paused (Work Hours)' : 'Push Summary'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1799,6 +2270,34 @@ export default function App() {
 
       {/* Main Content Container */}
       <main id="top" className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 pb-24 md:pb-10 space-y-5">
+        {!loggedOut && !surveyGateActive && !isDuringWorkHours && notificationToast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="bg-white border-2 border-blue-600 rounded-xl p-3.5 shadow-sm flex items-start justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Bell className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900">
+                  {notificationToast.title}{' '}
+                  <span className="font-mono font-normal text-slate-500 ml-1">
+                    · {notificationToast.timestamp}
+                  </span>
+                </p>
+                <p className="text-xs text-slate-600 mt-0.5">{notificationToast.body}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setNotificationToast(null)}
+              aria-label="Dismiss notification"
+              className="p-1 text-slate-400 hover:text-slate-700 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {loggedOut ? (
           <section className="max-w-md mx-auto bg-white border border-slate-200 rounded-xl p-6 sm:p-8 space-y-5 mt-6">
             <div className="space-y-1">
@@ -1905,6 +2404,13 @@ export default function App() {
               onProfileChange={setProfileCustomization}
               unlockedCosmetics={unlockedCosmetics}
               initialCategory={settingsTab}
+              vacationDays={vacationDays}
+              onAddVacationDay={handleAddVacationDay}
+              onRemoveVacationDay={handleRemoveVacationDay}
+              workPeriods={workPeriods}
+              isDuringWorkHours={isDuringWorkHours}
+              todayDateKey={liveZonedTime.dateKey}
+              onPushScheduleNotification={pushScheduleNotification}
             />
           ) : (
             <OnboardingSurvey
@@ -1949,7 +2455,7 @@ export default function App() {
                       </span>
                       <span className="text-slate-300" aria-hidden="true">·</span>
                       <span className="font-mono text-xs tabular-nums text-slate-700 whitespace-nowrap">
-                        {useLiveClock ? liveZonedTime.formatted12 : `${minutesToTime(currentTimeMinutes)} (Preview)`}
+                        {dayLabel} · {useLiveClock ? liveZonedTime.formatted12 : `${minutesToTime(currentTimeMinutes)} (Preview)`}
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
@@ -2024,6 +2530,28 @@ export default function App() {
               {showTimeSimulator && (
                 <div className="pt-3 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1 p-0.5 bg-slate-100 rounded-md">
+                      {(
+                        [
+                          { id: 'auto', label: `Auto (${liveZonedTime.weekdayShort})` },
+                          { id: 'weekday', label: 'Weekday' },
+                          { id: 'weekend', label: 'Weekend' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setDayPreviewMode(opt.id)}
+                          className={`px-2 py-1 rounded text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                            dayPreviewMode === opt.id
+                              ? 'bg-white text-slate-900 shadow-sm dark:bg-slate-900 dark:text-white'
+                              : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                     <input
                       type="time"
                       value={minutesToTime(simMinutes)}
@@ -2038,7 +2566,7 @@ export default function App() {
                       type="button"
                       onClick={() =>
                         jumpToPhasePreset({
-                          minutes: timeToMinutes(alarmTime),
+                          minutes: timeToMinutes(effectiveWakeTime ?? weekendWakeTime),
                           section: 'alarm',
                           atHome: true,
                           arrived: false,
@@ -2046,7 +2574,7 @@ export default function App() {
                       }
                       className="px-2.5 py-1 rounded-md border border-slate-200 bg-white text-xs text-slate-700 hover:border-slate-400 whitespace-nowrap"
                     >
-                      Wake ({alarmTime})
+                      {effectiveWakeTime ? `Wake (${effectiveWakeTime})` : 'Wake (Off)'}
                     </button>
                     <button
                       type="button"
@@ -2099,12 +2627,13 @@ export default function App() {
                     </button>
                   </div>
 
-                  {!useLiveClock && (
+                  {(!useLiveClock || dayPreviewMode !== 'auto') && (
                     <button
                       type="button"
                       onClick={() => {
                         setLiveNowDate(new Date());
                         setUseLiveClock(true);
+                        setDayPreviewMode('auto');
                         setShowTimeSimulator(false);
                       }}
                       className="text-xs font-semibold text-blue-700 hover:underline whitespace-nowrap"
@@ -2123,6 +2652,12 @@ export default function App() {
                 onModeChange={setExerciseMode}
                 alarmTime={alarmTime}
                 onAlarmTimeChange={setAlarmTime}
+                weekendAlarmEnabled={weekendAlarmEnabled}
+                onWeekendAlarmEnabledChange={setWeekendAlarmEnabled}
+                weekendWakeTime={weekendWakeTime}
+                onWeekendWakeTimeChange={setWeekendWakeTime}
+                isWeekend={isWeekend}
+                dayLabel={dayLabel}
                 exerciseType={exerciseType}
                 onExerciseTypeChange={setExerciseType}
                 targetUnit={targetUnit}
@@ -2134,6 +2669,7 @@ export default function App() {
                 onResetExercise={handleResetExercise}
                 alarmRinging={alarmRinging}
                 onTriggerAlarm={() => {
+                  if (alarmSuppressedForWeekend) return;
                   setMorningUnlocked(false);
                   setCompletedReps(0);
                   setAlarmRinging(true);
@@ -2247,6 +2783,7 @@ export default function App() {
                 onCredentialsChange={setCredentials}
                 onOpenMapsApp={() => setActiveSection('commute')}
                 onOpenSettingsApp={() => setActiveSection('settings')}
+                todayVacation={todayVacation}
               />
             )}
 
@@ -2329,6 +2866,13 @@ export default function App() {
                   setMarketplaceCategory(cat ?? 'all');
                   setActiveSection('marketplace');
                 }}
+                vacationDays={vacationDays}
+                onAddVacationDay={handleAddVacationDay}
+                onRemoveVacationDay={handleRemoveVacationDay}
+                workPeriods={workPeriods}
+                isDuringWorkHours={isDuringWorkHours}
+                todayDateKey={liveZonedTime.dateKey}
+                onPushScheduleNotification={pushScheduleNotification}
               />
             )}
           </>

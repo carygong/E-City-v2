@@ -2,11 +2,15 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Bell,
+  BellOff,
+  Briefcase,
+  Calendar,
   Camera,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Eye,
   EyeOff,
   Globe,
@@ -29,17 +33,20 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import type {
-  AppLanguage,
-  AppTheme,
-  BugReportEntry,
-  CitizenAccountPublic,
-  CitizenCredentials,
-  CitizenSurveyData,
-  FriendContact,
-  MarketplaceCategory,
-  PermissionPreferences,
-  ProfileCustomization,
+import {
+  timeToMinutes,
+  type AppLanguage,
+  type AppTheme,
+  type BugReportEntry,
+  type CitizenAccountPublic,
+  type CitizenCredentials,
+  type CitizenSurveyData,
+  type FriendContact,
+  type MarketplaceCategory,
+  type PermissionPreferences,
+  type ProfileCustomization,
+  type VacationDay,
+  type WorkPeriod,
 } from '../types/civic';
 import { DEFAULT_AVATAR_CONFIG } from '../utils/avatarData';
 import { PixelAvatar } from './PixelAvatar';
@@ -98,6 +105,13 @@ interface SettingsPanelProps {
   unlockedCosmetics: string[];
   onGoToMarketplace?: (category?: MarketplaceCategory) => void;
   initialCategory?: SettingsCategory;
+  vacationDays?: VacationDay[];
+  onAddVacationDay?: (day: VacationDay) => void;
+  onRemoveVacationDay?: (id: string) => void;
+  workPeriods?: WorkPeriod[];
+  isDuringWorkHours?: boolean;
+  todayDateKey?: string;
+  onPushScheduleNotification?: () => boolean;
 }
 
 const FAQ_ITEMS: { q: string; a: string }[] = [
@@ -152,6 +166,13 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   unlockedCosmetics,
   onGoToMarketplace,
   initialCategory = 'all',
+  vacationDays = [],
+  onAddVacationDay,
+  onRemoveVacationDay,
+  workPeriods = [],
+  isDuringWorkHours = false,
+  todayDateKey = '',
+  onPushScheduleNotification,
 }) => {
   const t = getTranslations(language);
   const [category, setCategory] = useState<SettingsCategory>(initialCategory);
@@ -185,6 +206,8 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   const [locationPerm, setLocationPerm] = useState<PermStatus>('unknown');
   const [notifPerm, setNotifPerm] = useState<PermStatus>('unknown');
   const [permFeedback, setPermFeedback] = useState<string | null>(null);
+  const [vacDate, setVacDate] = useState<string>(todayDateKey || new Date().toISOString().slice(0, 10));
+  const [vacLabel, setVacLabel] = useState<string>('');
 
   // Help & Feedback state
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
@@ -1157,6 +1180,208 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                   className="w-4 h-4 accent-blue-600"
                 />
               </label>
+              <label className="flex items-center justify-between gap-3 text-xs text-slate-700 cursor-pointer">
+                <span>
+                  Notify me about vacation days &amp; work hours (automatically suppressed during work hours)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={permissionPrefs.scheduleStatusNotifications}
+                  onChange={(e) =>
+                    onPermissionPrefsChange({
+                      ...permissionPrefs,
+                      scheduleStatusNotifications: e.target.checked,
+                    })
+                  }
+                  className="w-4 h-4 accent-blue-600"
+                />
+              </label>
+            </div>
+
+            {/* Vacation Days & Work Hours Notification Panel */}
+            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h4 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    {isDuringWorkHours ? (
+                      <BellOff className="w-4 h-4 text-amber-700" />
+                    ) : (
+                      <Bell className="w-4 h-4 text-blue-600" />
+                    )}
+                    <span>Vacation Days &amp; Work Hours Notifications</span>
+                  </h4>
+                  <p className="text-xs text-slate-600 mt-0.5">
+                    {isDuringWorkHours
+                      ? 'Work hours are currently active — all pushed notifications are paused until your work block ends.'
+                      : permissionPrefs.scheduleStatusNotifications
+                        ? 'Outside work hours — vacation days and work hour reminders can be pushed cleanly.'
+                        : 'Schedule notifications are currently turned off.'}
+                  </p>
+                </div>
+
+                <span
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-bold whitespace-nowrap ${
+                    isDuringWorkHours
+                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                      : permissionPrefs.scheduleStatusNotifications
+                        ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                        : 'bg-slate-200 text-slate-700'
+                  }`}
+                >
+                  {isDuringWorkHours
+                    ? 'PAUSED · WORK HOURS'
+                    : permissionPrefs.scheduleStatusNotifications
+                      ? 'READY · OUTSIDE WORK'
+                      : 'DISABLED'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Work Hours Summary */}
+                <div className="p-3.5 rounded-lg bg-white border border-slate-200 space-y-2">
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
+                    <span className="flex items-center gap-1.5">
+                      <Briefcase className="w-3.5 h-3.5 text-blue-600" />
+                      <span>Configured Work Hours</span>
+                    </span>
+                    <span className="font-mono text-slate-500 tabular-nums">
+                      {(() => {
+                        const totalMins = workPeriods.reduce(
+                          (acc, p) => acc + Math.max(0, timeToMinutes(p.endTime) - timeToMinutes(p.startTime)),
+                          0
+                        );
+                        return `${(totalMins / 60).toFixed(1)}h/day`;
+                      })()}
+                    </span>
+                  </div>
+                  {workPeriods.length === 0 ? (
+                    <p className="text-xs text-slate-500">No work hours scheduled.</p>
+                  ) : (
+                    <ul className="space-y-1.5 text-xs">
+                      {workPeriods.map((wp) => (
+                        <li
+                          key={wp.id}
+                          className="flex items-center justify-between gap-2 text-slate-700"
+                        >
+                          <span className="truncate">{wp.label}</span>
+                          <span className="font-mono tabular-nums text-slate-900 shrink-0">
+                            {wp.startTime}–{wp.endTime}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {/* Vacation Days Manager */}
+                <div className="p-3.5 rounded-lg bg-white border border-slate-200 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2 text-xs font-semibold text-slate-900">
+                    <span className="flex items-center gap-1.5">
+                      <Calendar className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>Vacation Days</span>
+                    </span>
+                    <span className="font-mono text-slate-500 tabular-nums">
+                      {vacationDays.length} saved
+                    </span>
+                  </div>
+
+                  {vacationDays.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      No vacation days scheduled yet. Add one below.
+                    </p>
+                  ) : (
+                    <ul className="space-y-1.5 max-h-28 overflow-y-auto">
+                      {vacationDays.map((vac) => (
+                        <li
+                          key={vac.id}
+                          className="flex items-center justify-between gap-2 text-xs text-slate-700"
+                        >
+                          <div className="min-w-0 flex items-center gap-2">
+                            <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
+                              {vac.date}
+                            </span>
+                            <span className="truncate">{vac.label}</span>
+                            {todayDateKey && vac.date === todayDateKey && (
+                              <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                TODAY
+                              </span>
+                            )}
+                          </div>
+                          {onRemoveVacationDay && (
+                            <button
+                              type="button"
+                              onClick={() => onRemoveVacationDay(vac.id)}
+                              aria-label={`Remove vacation ${vac.label}`}
+                              className="p-1 text-slate-400 hover:text-red-600 shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  {onAddVacationDay && (
+                    <div className="pt-2 border-t border-slate-100 flex flex-wrap gap-2">
+                      <input
+                        type="date"
+                        value={vacDate}
+                        onChange={(e) => setVacDate(e.target.value)}
+                        aria-label="Vacation date"
+                        className="h-9 px-2 rounded-md border border-slate-300 text-xs font-mono"
+                      />
+                      <input
+                        type="text"
+                        value={vacLabel}
+                        onChange={(e) => setVacLabel(e.target.value)}
+                        placeholder="Vacation label (e.g. Holiday)"
+                        aria-label="Vacation label"
+                        className="flex-1 min-w-[120px] h-9 px-2.5 rounded-md border border-slate-300 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!vacDate) return;
+                          onAddVacationDay({
+                            id: `vac_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                            date: vacDate,
+                            label: vacLabel.trim() || 'Vacation Day',
+                          });
+                          setVacLabel('');
+                        }}
+                        className="h-9 px-3 rounded-md bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        Add Day
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {onPushScheduleNotification && (
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                  <span className="text-[11px] text-slate-500 flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5" />
+                    <span>Notifications never push during active work hours.</span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isDuringWorkHours || !permissionPrefs.scheduleStatusNotifications}
+                    onClick={() => {
+                      const sent = onPushScheduleNotification();
+                      setPermFeedback(
+                        sent
+                          ? 'Vacation days & work hours notification pushed.'
+                          : 'Notifications are paused during work hours or disabled.'
+                      );
+                    }}
+                    className="h-9 px-3.5 rounded-lg bg-blue-600 text-white text-xs font-semibold hover:bg-blue-500 disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {isDuringWorkHours ? 'Paused During Work Hours' : 'Push Vacation & Work Summary'}
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
